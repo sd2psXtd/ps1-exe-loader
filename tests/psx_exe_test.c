@@ -1,0 +1,207 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "psx_exe.h"
+
+static uint8_t image[PSX_EXE_HEADER_SIZE + 8201];
+static uint8_t loaded[8201];
+static uint64_t actual_size;
+static uint32_t position, copied;
+static unsigned reads, closes;
+static int read_error, close_error, short_read;
+static mcfs_t fs;
+static mcfs_file_t file;
+
+static void put32(unsigned offset, uint32_t value) {
+    for (unsigned i = 0; i < 4; ++i)
+        image[offset + i] = (uint8_t)(value >> (i * 8));
+}
+
+static void reset(void) {
+    memset(image, 0, sizeof(image));
+    memset(loaded, 0, sizeof(loaded));
+    memcpy(image, "PS-X EXE", 8);
+    put32(0x10, 0x80010000);
+    put32(0x18, 0x80010000);
+    put32(0x1c, sizeof(loaded));
+    for (unsigned i = 0; i < sizeof(loaded); ++i)
+        image[PSX_EXE_HEADER_SIZE + i] = (uint8_t)(i * 17);
+    actual_size = sizeof(image);
+    position = copied = reads = closes = 0;
+    read_error = close_error = short_read = 0;
+    file.handle = 1;
+}
+
+int mcfs_seek(mcfs_t *context, mcfs_file_t *handle, int64_t offset, unsigned origin) {
+    assert(context == &fs && handle == &file && handle->handle == 1 && offset == 0);
+    assert(origin == MCFS_SEEK_END || origin == MCFS_SEEK_SET);
+    position = origin == MCFS_SEEK_END ? (uint32_t)actual_size : 0;
+    return 0;
+}
+
+int mcfs_tell(mcfs_t *context, mcfs_file_t *handle, uint64_t *out) {
+    assert(context == &fs && handle == &file);
+    *out = actual_size;
+    return 0;
+}
+
+int mcfs_read(mcfs_t *context, mcfs_file_t *handle, void *out,
+              uint32_t length, uint32_t *received) {
+    assert(context == &fs && handle == &file && handle->handle == 1);
+    assert(position + length <= sizeof(image));
+    ++reads;
+    *received = short_read ? length - 1 : length;
+    memcpy(out, image + position, *received);
+    position += *received;
+    return read_error;
+}
+
+int mcfs_close(mcfs_t *context, mcfs_file_t *handle) {
+    assert(context == &fs && handle == &file && handle->handle == 1);
+    ++closes;
+    if (close_error >= 0)
+        handle->handle = 0xff;
+    return close_error;
+}
+
+static void copy(void *context, uint32_t address, const uint8_t *data, uint32_t size) {
+    assert(context == loaded && closes == 0 && address == 0x80010000 + copied);
+    assert(copied + size <= sizeof(loaded));
+    memcpy(loaded + copied, data, size);
+    copied += size;
+}
+
+static int validate(void) {
+    psx_exe_t exe;
+    return psx_exe_validate(image, actual_size, &exe);
+}
+
+static void test_headers(void) {
+    psx_exe_t exe;
+    reset();
+    assert(psx_exe_validate(image, actual_size, &exe) == 0);
+    assert(exe.sp == 0x801ffff0 && exe.load == 0x80010000 && exe.size == sizeof(loaded));
+    image[0] = 'X';
+    assert(validate() == PSX_EXE_INVALID);
+    reset(); actual_size = 2047;
+    assert(validate() == PSX_EXE_INVALID);
+    reset(); --actual_size;
+    assert(validate() == PSX_EXE_INVALID);
+    reset(); put32(0x1c, 0);
+    assert(validate() == PSX_EXE_INVALID);
+    reset(); put32(0x24, 4);
+    assert(validate() == PSX_EXE_INVALID);
+
+    const uint32_t bad_loads[] = {0x80000000, 0x80010001, PSX_LOADER_ADDRESS,
+                                  0x801ffffc, 0xbf801000, 0x80210000, 0x20010000};
+    for (unsigned i = 0; i < sizeof(bad_loads) / sizeof(bad_loads[0]); ++i) {
+        reset(); put32(0x18, bad_loads[i]); put32(0x10, bad_loads[i]);
+        assert(validate() == PSX_EXE_ADDRESS);
+    }
+    reset(); put32(0x18, PSX_EXE_RAM_LIMIT - 4); put32(0x10, PSX_EXE_RAM_LIMIT - 4); put32(0x1c, 4);
+    assert(validate() == 0); /* Exact upper boundary is legal. */
+    put32(0x1c, 5);
+    assert(validate() == PSX_EXE_ADDRESS);
+    reset(); put32(0x10, 0x80010002);
+    assert(validate() == PSX_EXE_ADDRESS);
+    reset(); put32(0x10, 0x80012008); /* Entry has only one declared byte left. */
+    assert(validate() == PSX_EXE_ADDRESS);
+    reset(); put32(0x10, 0x80020000);
+    assert(validate() == PSX_EXE_ADDRESS);
+
+    reset(); put32(0x30, 0xfffffff0); put32(0x34, 0x100);
+    assert(validate() == PSX_EXE_ADDRESS);
+    reset(); put32(0x30, 0x80200004);
+    assert(validate() == PSX_EXE_ADDRESS);
+    reset(); put32(0x30, 0x80200000);
+    assert(validate() == 0);
+    reset(); put32(0x14, 0xbf801000);
+    assert(validate() == PSX_EXE_ADDRESS);
+    reset(); put32(0x14, 0x80200000);
+    assert(validate() == PSX_EXE_ADDRESS);
+
+    reset(); put32(0x28, 0x80014000); put32(0x2c, 1024);
+    assert(psx_exe_validate(image, actual_size, &exe) == 0 && exe.bss_size == 1024);
+    put32(0x28, 0x80011000);
+    assert(validate() == PSX_EXE_ADDRESS); /* BSS must not erase payload. */
+    put32(0x28, PSX_EXE_RAM_LIMIT - 4);
+    assert(validate() == PSX_EXE_ADDRESS);
+    put32(0x28, 0xfffffff0); put32(0x2c, 0xfffffff0);
+    assert(validate() == PSX_EXE_ADDRESS);
+
+    reset(); put32(0x18, 0x00010000); put32(0x10, 0xa0010000);
+    put32(0x14, 0x00012000); put32(0x30, 0xa01ff000); put32(0x34, 0x1000);
+    assert(psx_exe_validate(image, actual_size, &exe) == 0);
+    assert(exe.load == 0x80010000 && exe.pc == 0xa0010000 && exe.sp == 0xa0200000);
+
+    /* The imbNES port's 1.63 MiB body must fit despite overlapping MCTest. */
+    reset(); put32(0x18, 0x80024000); put32(0x10, 0x80024000); put32(0x1c, 1710080);
+    actual_size = PSX_EXE_HEADER_SIZE + 1710080;
+    assert(validate() == 0);
+    put32(0x1c, PSX_EXE_RAM_LIMIT - 0x80024000 + 1);
+    actual_size = PSX_EXE_HEADER_SIZE + PSX_EXE_RAM_LIMIT - 0x80024000 + 1;
+    assert(validate() == PSX_EXE_ADDRESS);
+
+    /* Official Unirom 8.0.K PS-X EXE headers (B and R), inspected from the
+     * release ZIP. R ends at 0x801f1000: its last 4 KiB used to hit our loader. */
+    const uint32_t unirom_loads[] = {0x801b0000, 0x801d0000};
+    for (unsigned i = 0; i < 2; ++i) {
+        reset(); put32(0x18, unirom_loads[i]); put32(0x10, unirom_loads[i]);
+        put32(0x1c, 0x21000); actual_size = PSX_EXE_HEADER_SIZE + 0x21000;
+        assert(psx_exe_validate(image, actual_size, &exe) == 0);
+        assert(exe.load == unirom_loads[i] && exe.pc == unirom_loads[i]);
+        assert(exe.size == 0x21000 && exe.sp == 0x801ffff0);
+    }
+    put32(0x1c, 0x21001); ++actual_size;
+    assert(validate() == PSX_EXE_ADDRESS); /* One byte of loader overlap. */
+    put32(0x1c, 0x21000); --actual_size;
+    put32(0x28, PSX_LOADER_ADDRESS); put32(0x2c, 4);
+    assert(validate() == PSX_EXE_ADDRESS); /* Declared BSS cannot hit loader. */
+    put32(0x18, 0xa01d0000); put32(0x10, 0xa01d0000); put32(0x2c, 0);
+    assert(psx_exe_validate(image, actual_size, &exe) == 0);
+    assert(exe.load == 0x801d0000 && exe.pc == 0xa01d0000);
+}
+
+static void test_io(void) {
+    uint8_t buffer[4096];
+    psx_exe_t exe;
+    reset();
+    assert(psx_exe_read_header(&fs, &file, &exe) == 0);
+    assert(position == PSX_EXE_HEADER_SIZE && reads == 1);
+    assert(psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy, loaded) == 0);
+    assert(copied == sizeof(loaded) && closes == 1 && file.handle == 0xff && reads == 4);
+    assert(memcmp(loaded, image + PSX_EXE_HEADER_SIZE, sizeof(loaded)) == 0);
+
+    reset(); short_read = 1;
+    assert(psx_exe_read_header(&fs, &file, &exe) == PSX_EXE_INVALID);
+    assert(copied == 0);
+    reset(); image[0] = 0;
+    assert(psx_exe_read_header(&fs, &file, &exe) == PSX_EXE_INVALID && reads == 1);
+    reset(); actual_size = 10;
+    assert(psx_exe_read_header(&fs, &file, &exe) == PSX_EXE_INVALID && reads == 0);
+
+    reset(); assert(psx_exe_read_header(&fs, &file, &exe) == 0);
+    short_read = 1;
+    assert(psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy, loaded) == PSX_EXE_INVALID);
+    assert(copied == 0 && closes == 1);
+    reset(); assert(psx_exe_read_header(&fs, &file, &exe) == 0);
+    read_error = MMCE_FS_TRANSPORT;
+    assert(psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy, loaded) == read_error);
+    assert(copied == 0 && closes == 1);
+    reset(); assert(psx_exe_read_header(&fs, &file, &exe) == 0);
+    close_error = MMCE_FS_RESULT_IO_ERROR;
+    assert(psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy, loaded) == close_error);
+    assert(copied == sizeof(loaded) && closes == 1);
+    reset(); assert(psx_exe_read_header(&fs, &file, &exe) == 0);
+    close_error = MMCE_FS_TRANSPORT;
+    assert(psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy, loaded) == close_error);
+    assert(file.handle == 1 && closes == 1);
+}
+
+int main(void) {
+    test_headers();
+    test_io();
+    puts("PS-X EXE validation and checked payload/close tests passed");
+    return 0;
+}

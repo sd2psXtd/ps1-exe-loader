@@ -1,0 +1,28 @@
+# PS1 executable loader
+
+Standalone, high-memory PS-X EXE loader using only `ps1-mmce`. Includes PS-X
+header/range validation, standalone `BOOT.EXE` boot, chain launch, BIOS kernel
+restoration, dual-entry assembly and the authoritative memory-layout contract.
+
+Requires [ps1-mmce](https://github.com/sd2psXtd/ps1-mmce) as a sibling checkout
+(`../ps1-mmce`, or `SDK_ROOT`).
+
+Cross build: `make SDK_ROOT=../ps1-mmce` with the `mipsel-linux-gnu-` toolchain,
+or configure CMake using `cmake/ps1-toolchain.cmake`.
+Host checks: `cmake -S . -B build/host && cmake --build build/host && ctest --test-dir build/host`.
+
+Applications add this directory with CMake, link `psx_exe`, and call
+`psx_embed_loader(target)` to embed the loader and include the launch API.
+`psx_launch(fs, path, slot, callback, context)` checks the header and checked close
+before installing the reserved loader and transferring control. Success does
+not return. A failed validation returns its error. The callback is optional.
+The bus must be initialized and exclusively owned by the caller.
+
+The small polling GPU renderer is shared boot/UI support. RAM limits and request
+addresses live in `src/loader_layout.h`; Python tools read that same header.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The BIOS kernel restoration follows the approach of
+[tonyhax](https://github.com/socram8888/tonyhax) (WTFPL); it calls the console's
+own ROM routines and contains no BIOS code.

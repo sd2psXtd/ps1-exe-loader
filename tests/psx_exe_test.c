@@ -100,8 +100,12 @@ static void test_headers(void) {
         assert(validate() == PSX_EXE_ADDRESS);
     }
     reset(); put32(0x18, PSX_EXE_RAM_LIMIT - 4); put32(0x10, PSX_EXE_RAM_LIMIT - 4); put32(0x1c, 4);
-    assert(validate() == 0); /* Exact upper boundary is legal. */
-    put32(0x1c, 5);
+    assert(validate() == 0); /* Ends at the loader: no staged tail. */
+    put32(0x1c, PSX_EXE_HIGH_LIMIT - PSX_EXE_RAM_LIMIT + 4);
+    actual_size = PSX_EXE_HEADER_SIZE + PSX_EXE_HIGH_LIMIT - PSX_EXE_RAM_LIMIT + 4;
+    assert(validate() == 0); /* Exact staged upper boundary is legal. */
+    put32(0x1c, PSX_EXE_HIGH_LIMIT - PSX_EXE_RAM_LIMIT + 5);
+    actual_size = PSX_EXE_HEADER_SIZE + PSX_EXE_HIGH_LIMIT - PSX_EXE_RAM_LIMIT + 5;
     assert(validate() == PSX_EXE_ADDRESS);
     reset(); put32(0x10, 0x80010002);
     assert(validate() == PSX_EXE_ADDRESS);
@@ -139,8 +143,22 @@ static void test_headers(void) {
     reset(); put32(0x18, 0x80024000); put32(0x10, 0x80024000); put32(0x1c, 1710080);
     actual_size = PSX_EXE_HEADER_SIZE + 1710080;
     assert(validate() == 0);
-    put32(0x1c, PSX_EXE_RAM_LIMIT - 0x80024000 + 1);
-    actual_size = PSX_EXE_HEADER_SIZE + PSX_EXE_RAM_LIMIT - 0x80024000 + 1;
+    put32(0x1c, PSX_EXE_HIGH_LIMIT - 0x80024000 + 1);
+    actual_size = PSX_EXE_HEADER_SIZE + PSX_EXE_HIGH_LIMIT - 0x80024000 + 1;
+    assert(validate() == PSX_EXE_ADDRESS);
+
+    /* YAREXE Net Yaroze build (Terra Incognita): 0x80010000 + 0x1ea000, ends
+     * at 0x801fa000 above the loader; the tail is staged. Its 8 MiB variants
+     * (end above 0x80200000) stay refused. */
+    reset(); put32(0x18, 0x80010000); put32(0x10, 0x8011d0a0); put32(0x1c, 0x1ea000);
+    put32(0x30, 0x801fff00);
+    actual_size = PSX_EXE_HEADER_SIZE + 0x1ea000;
+    assert(validate() == 0);
+    put32(0x1c, 0x1f0000 + 0x10000);
+    actual_size = PSX_EXE_HEADER_SIZE + 0x200000;
+    assert(validate() == PSX_EXE_ADDRESS);
+    /* BSS stays below the loader (it is cleared before the handoff). */
+    reset(); put32(0x28, PSX_EXE_RAM_LIMIT); put32(0x2c, 16);
     assert(validate() == PSX_EXE_ADDRESS);
 
     /* Official Unirom 8.0.K PS-X EXE headers (B and R), inspected from the
@@ -154,7 +172,7 @@ static void test_headers(void) {
         assert(exe.size == 0x21000 && exe.sp == 0x801ffff0);
     }
     put32(0x1c, 0x21001); ++actual_size;
-    assert(validate() == PSX_EXE_ADDRESS); /* One byte of loader overlap. */
+    assert(validate() == 0); /* One byte past the loader: staged tail. */
     put32(0x1c, 0x21000); --actual_size;
     put32(0x28, PSX_LOADER_ADDRESS); put32(0x2c, 4);
     assert(validate() == PSX_EXE_ADDRESS); /* Declared BSS cannot hit loader. */

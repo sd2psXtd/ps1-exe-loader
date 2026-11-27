@@ -24,7 +24,10 @@ _Static_assert(sizeof(psx_loader_request_t) <=
                PSX_LOADER_REQUEST_LIMIT - PSX_LOADER_REQUEST_ADDRESS,
                "Loader request overlaps the loader stack");
 
-/* Load/BSS addresses are normalized to cached RAM; entry/GP/SP retain aliases. */
+/* Load/BSS addresses are normalized to cached RAM; entry/GP/SP retain aliases.
+ * The image starts below PSX_EXE_RAM_LIMIT and may end up to PSX_EXE_HIGH_LIMIT
+ * (the part above PSX_EXE_RAM_LIMIT is staged by the loader); BSS stays below
+ * PSX_EXE_RAM_LIMIT. */
 int psx_exe_validate(const uint8_t *header, uint64_t file_size, psx_exe_t *exe);
 int psx_exe_read_header(mcfs_t *fs, mcfs_file_t *file, psx_exe_t *exe);
 typedef void (*psx_exe_copy_t)(void *context, uint32_t address,

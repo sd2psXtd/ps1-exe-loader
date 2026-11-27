@@ -18,7 +18,7 @@ if(CMAKE_CROSSCOMPILING)
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/loader_layout.py"
             "${CMAKE_CURRENT_BINARY_DIR}/loader-layout.ld"
         DEPENDS tools/loader_layout.py src/loader_layout.h VERBATIM)
-    add_executable(mmce-loader_elf src/loader.c src/loader_start.S src/loader_handoff.S
+    add_executable(mmce-loader_elf src/loader.c src/loader_start.S src/loader_handoff.S src/loader_tail.S
         src/loader_bios.c src/loader_bios.S src/psx_exe.c src/platform.c src/gpu.c
         "${CMAKE_CURRENT_BINARY_DIR}/loader-layout.ld")
     set_target_properties(mmce-loader_elf PROPERTIES OUTPUT_NAME mmce-loader SUFFIX .elf)

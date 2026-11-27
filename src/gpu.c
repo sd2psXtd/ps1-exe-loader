@@ -78,6 +78,15 @@ void video_set_mode(int pal) {
     GP1 = 0x03000000;
 }
 void video_toggle(void) { video_set_mode(!video_pal); }
+void gpu_upload_row(unsigned x, unsigned y, const uint8_t *data, unsigned bytes) {
+    gp(0x01000000);                         /* clear the texture cache */
+    gp(0xa0000000);
+    gp(x | (y << 16));
+    gp((bytes / 2) | (1u << 16));
+    for (unsigned i = 0; i < bytes; i += 4)
+        gp((uint32_t)data[i] | ((uint32_t)data[i + 1] << 8) |
+           ((uint32_t)data[i + 2] << 16) | ((uint32_t)data[i + 3] << 24));
+}
 void rect(int x, int y, int w, int h, uint32_t color) {
     gp(0x60000000 | color);
     gp((unsigned)x | ((unsigned)(y + back_y) << 16));

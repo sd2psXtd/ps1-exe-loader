@@ -18,6 +18,14 @@ before installing the reserved loader and transferring control. Success does
 not return. A failed validation returns its error. The callback is optional.
 The bus must be initialized and exclusively owned by the caller.
 
+Images start at or above `0x80010000` and below the loader (`0x801f1000`), and may
+end up to `PSX_EXE_HIGH_LIMIT` (`0x801fe000`), as YAREXE builds of Net Yaroze
+programs do (`.exee`). The part at or above the loader is staged in VRAM
+(x >= 512, outside the loader's framebuffers) while loading; after the BIOS
+restore a small position-independent copier (`src/loader_tail.S`) placed right
+after the image reads it back over the loader and enters the program through
+FlushCache. BSS must stay below the loader.
+
 The small polling GPU renderer is shared boot/UI support. RAM limits and request
 addresses live in `src/loader_layout.h`; Python tools read that same header.
 

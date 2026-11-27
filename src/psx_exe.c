@@ -15,9 +15,9 @@ static uint32_t ram_address(uint32_t address) {
     return 0x80000000U | offset;
 }
 
-static int image_range(uint32_t address, uint32_t size) {
+static int image_range(uint32_t address, uint32_t size, uint32_t limit) {
     return address >= PSX_EXE_RAM_START && address < PSX_EXE_RAM_LIMIT &&
-           size <= PSX_EXE_RAM_LIMIT - address;
+           size <= limit - address;
 }
 
 int psx_exe_validate(const uint8_t *header, uint64_t file_size, psx_exe_t *exe) {
@@ -44,11 +44,11 @@ int psx_exe_validate(const uint8_t *header, uint64_t file_size, psx_exe_t *exe) 
         return PSX_EXE_INVALID;
     entry = ram_address(parsed.pc);
     if ((parsed.load & 3U) || (parsed.pc & 3U) ||
-        !image_range(parsed.load, parsed.size) || entry < parsed.load ||
+        !image_range(parsed.load, parsed.size, PSX_EXE_HIGH_LIMIT) || entry < parsed.load ||
         entry > parsed.load + parsed.size - 4U)
         return PSX_EXE_ADDRESS;
     if (parsed.bss_size &&
-        (!image_range(parsed.bss, parsed.bss_size) ||
+        (!image_range(parsed.bss, parsed.bss_size, PSX_EXE_RAM_LIMIT) ||
          (parsed.bss < parsed.load + parsed.size &&
           parsed.load < parsed.bss + parsed.bss_size)))
         return PSX_EXE_ADDRESS;

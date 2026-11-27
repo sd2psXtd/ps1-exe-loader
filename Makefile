@@ -4,7 +4,7 @@ BUILD ?= build
 ARCH := -march=mips1 -mabi=32 -EL -msoft-float -mno-abicalls -fno-pic -fno-pie -G0
 FLAGS := $(ARCH) -Os -flto -ffreestanding -fno-builtin -fno-stack-protector -fno-strict-aliasing -ffunction-sections -fdata-sections -Wall -Wextra -Werror -Isrc -I$(SDK_ROOT)/src -DMC_LINK_LOADER
 SDK := $(addprefix $(SDK_ROOT)/src/,sio/sio.c sio/transport.c util/time.c util/calibration.c mmce/mmce.c mmce/mmce_fs.c mmce/mcfs.c mmce/config.c)
-SOURCES := $(SDK) src/loader.c src/loader_start.S src/loader_handoff.S src/loader_bios.c src/loader_bios.S src/psx_exe.c src/platform.c src/gpu.c
+SOURCES := $(SDK) src/loader.c src/loader_start.S src/loader_handoff.S src/loader_tail.S src/loader_bios.c src/loader_bios.S src/psx_exe.c src/platform.c src/gpu.c
 .PHONY: all
 all: $(BUILD)/mmce-loader.exe
 $(BUILD):

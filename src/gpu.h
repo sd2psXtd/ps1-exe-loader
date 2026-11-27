@@ -12,6 +12,9 @@ void icon(int x, int y, const uint8_t *header, const uint8_t *pixels);
 void icon_small(int x, int y, const uint8_t *palette, const uint8_t *pixels);
 enum { BUTTON_CROSS, BUTTON_CIRCLE, BUTTON_SQUARE, BUTTON_TRIANGLE };
 void button(int x, int y, unsigned kind, uint32_t color);
+/* CPU -> VRAM copy of `bytes` (a multiple of 4) to (x, y), one row of
+ * bytes / 2 halfwords; `data` needs no alignment. */
+void gpu_upload_row(unsigned x, unsigned y, const uint8_t *data, unsigned bytes);
 void video_set_mode(int pal);
 void video_toggle(void);
 extern int video_pal;

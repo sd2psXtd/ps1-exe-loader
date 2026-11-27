@@ -18,11 +18,46 @@ extern void loader_handoff(const loader_handoff_t *handoff);
 
 static uint8_t buffer[4096];
 
+/* Bytes at or above PSX_EXE_RAM_LIMIT (the loader's own memory) are staged
+ * in VRAM, 1 KiB per row from x = PSX_EXE_TAIL_VRAM_X, y = 0 (the loader draws
+ * only at x < 320); loader_tail moves them into place at the handoff. */
+enum { TAIL_ROW = 1024 };
+static void stage_tail(uint32_t offset, const uint8_t *data, uint32_t length) {
+    while (length) {
+        uint32_t column = offset % TAIL_ROW, n = TAIL_ROW - column;
+        if (n > length) n = length;
+        gpu_upload_row(PSX_EXE_TAIL_VRAM_X + column / 2, offset / TAIL_ROW, data, (n + 3U) & ~3U);
+        offset += n; data += n; length -= n;
+    }
+}
 static void copy_payload(void *context, uint32_t address,
                          const uint8_t *data, uint32_t length) {
     (void)context;
-    for (uint32_t i = 0; i < length; ++i)
+    uint32_t low = address < PSX_EXE_RAM_LIMIT ? PSX_EXE_RAM_LIMIT - address : 0;
+    if (low > length) low = length;
+    for (uint32_t i = 0; i < low; ++i)
         ((volatile uint8_t *)(uintptr_t)address)[i] = data[i];
+    if (low < length) stage_tail(address + low - PSX_EXE_RAM_LIMIT, data + low, length - low);
+}
+
+extern const uint8_t loader_tail_begin[], loader_tail_end[];
+typedef struct { uint32_t dest, store, read, xy, wh, pc, gp, sp; } loader_tail_t;
+/* Install the copier right after the image and enter it (does not return). */
+static void tail_handoff(const psx_exe_t *exe) {
+    uint32_t end = exe->load + exe->size, tail = end - PSX_EXE_RAM_LIMIT;
+    uint32_t code = (uint32_t)(loader_tail_end - loader_tail_begin);
+    uint32_t at = (end + 15U) & ~15U, rows = (tail + TAIL_ROW - 1U) / TAIL_ROW;
+    loader_tail_t *params = (loader_tail_t *)(uintptr_t)(at + code);
+    if (at + code + sizeof(*params) > PSX_EXE_HIGH_LIMIT + PSX_EXE_TAIL_COPIER_MAX) return;
+    for (uint32_t i = 0; i < code; ++i) ((volatile uint8_t *)(uintptr_t)at)[i] = loader_tail_begin[i];
+    params->dest = PSX_EXE_RAM_LIMIT;
+    params->store = (tail + 3U) / 4U;
+    params->read = rows * (TAIL_ROW / 4U);
+    params->xy = PSX_EXE_TAIL_VRAM_X;
+    params->wh = (TAIL_ROW / 2U) | (rows << 16);
+    params->pc = exe->pc; params->gp = exe->gp; params->sp = exe->sp;
+    loader_bios_a0(0x44, 0, 0, 0);   /* FlushCache: the copier is new code */
+    ((void (*)(const loader_tail_t *))(uintptr_t)at)(params);
 }
 static void status(const char *message) {
     screen_begin();
@@ -67,6 +102,10 @@ void loader_main(const psx_loader_request_t *request) {
         ((volatile uint8_t *)(uintptr_t)exe.bss)[i] = 0;
     handoff.pc = exe.pc; handoff.gp = exe.gp; handoff.sp = exe.sp;
     status("STARTING EXECUTABLE");
+    if (exe.load + exe.size > PSX_EXE_RAM_LIMIT) {
+        tail_handoff(&exe);
+        fail("EXE TAIL COPIER DOES NOT FIT - RESET");
+    }
     loader_handoff(&handoff);
     fail("EXE HANDOFF FAILED - RESET");
 }

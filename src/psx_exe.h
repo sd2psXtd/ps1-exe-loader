@@ -6,8 +6,9 @@
 
 enum {
     PSX_EXE_HEADER_SIZE = 2048,
-    PSX_EXE_INVALID = -6,
-    PSX_EXE_ADDRESS = -7,
+    /* Returned alongside mcfs/mmce_fs errors, so kept clear of their range. */
+    PSX_EXE_INVALID = -32,
+    PSX_EXE_ADDRESS = -33,
 };
 
 typedef struct {

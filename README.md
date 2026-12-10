@@ -16,7 +16,9 @@ Applications add this directory with CMake, link `psx_exe`, and call
 `psx_launch(fs, path, slot, callback, context)` checks the header and checked close
 before installing the reserved loader and transferring control. Success does
 not return. A failed validation returns its error. The callback is optional.
-The bus must be initialized and exclusively owned by the caller.
+The bus must be initialized and exclusively owned by the caller. The loader
+reads at the payload speed of `fs` (`mcfs_set_speed()`), with automatic
+fallback; started without a launcher it uses the standard speed.
 
 Images start at or above `0x80010000` and below the loader (`0x801f1000`), and may
 end up to `PSX_EXE_HIGH_LIMIT` (`0x801fe000`), as YAREXE builds of Net Yaroze

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <stdint.h>
-#include "fs/mcfs.h"
+#include "mmce/mcfs.h"
 #include "loader_layout.h"
 
 enum {
@@ -15,8 +15,12 @@ typedef struct {
     uint32_t load, size, bss, bss_size;
 } psx_exe_t;
 
+/* Written by psx_launch() for the loader: what to load, and the payload
+ * speed of the launcher's mcfs context (mcfs_set_speed()). */
 typedef struct {
     unsigned slot;
+    uint16_t reload;
+    uint8_t read_ack;
     char path[MCFS_NAME_MAX];
 } psx_loader_request_t;
 

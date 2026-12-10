@@ -83,6 +83,9 @@ void loader_main(const psx_loader_request_t *request) {
     status("DETECTING MFS1");
     error = mcfs_init(&fs, sio_bus_default(), slot);
     if (error) fail("MFS1 NOT AVAILABLE");
+    /* The launcher's speed; standalone, or if it is invalid, the standard one. */
+    if (request)
+        (void)mcfs_set_speed(&fs, request->reload, (sio_block_ack_t)request->read_ack, 1);
     file.handle = 0xff;
     status("OPENING EXECUTABLE");
     error = mcfs_open(&fs, path, MMCE_FS_OPEN_READ, &file);

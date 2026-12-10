@@ -33,6 +33,8 @@ int psx_launch(mcfs_t *fs, const char *path, unsigned slot,
     if (error) return error;
     if (status) status(context, "STARTING EXECUTABLE LOADER");
     request->slot = slot;
+    request->reload = fs->reload;
+    request->read_ack = (uint8_t)fs->read_ack;
     for (unsigned i = 0; i <= length; ++i) request->path[i] = path[i];
     for (uint32_t i = 0; i < size; ++i)
         ((volatile uint8_t *)PSX_LOADER_ADDRESS)[i] = app_loader_begin[i];

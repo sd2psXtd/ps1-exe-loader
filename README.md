@@ -25,7 +25,7 @@ fallback; started without a launcher it uses the standard speed.
 
 Images start at or above `0x80010000` and below the loader (`0x801f1000`), and may
 end up to `PSX_EXE_HIGH_LIMIT` (`0x801fe000`), as YAREXE builds of Net Yaroze
-programs do (`.exee`). The part at or above the loader is staged in VRAM
+programs do (plain `.exe` files; the file name does not matter). The part at or above the loader is staged in VRAM
 (x >= 512, outside the loader's framebuffers) while loading; after the BIOS
 restore a small position-independent copier (`src/loader_tail.S`) placed right
 after the image reads it back over the loader and enters the program through

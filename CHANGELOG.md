@@ -10,7 +10,7 @@ First release, built on ps1-mmce 1.0.0.
 - PS-X header and range validation, BIOS kernel restoration before the
   handoff, dual-entry assembly, and the memory-layout contract in
   `src/loader_layout.h` (read by the Python tools).
-- Images up to `0x801fe000` (YAREXE `.exee` builds of Net Yaroze
+- Images up to `0x801fe000` (YAREXE builds of Net Yaroze
   programs): the part above the loader is staged in VRAM and copied in
   after the BIOS restore.
 - Reads at the payload speed of the caller's `mcfs` context, carried in the

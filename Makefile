@@ -1,6 +1,10 @@
 CROSS ?= mipsel-linux-gnu-
 SDK_ROOT ?= ../ps1-mmce
 BUILD ?= build
+SDK_VERSION := $(shell grep -o 'ps1_mmce VERSION [0-9.]*' $(SDK_ROOT)/CMakeLists.txt 2>/dev/null | cut -d' ' -f3)
+ifeq ($(filter 1.%,$(SDK_VERSION)),)
+$(error ps1-mmce 1.x is required in $(SDK_ROOT) (found '$(SDK_VERSION)'))
+endif
 ARCH := -march=mips1 -mabi=32 -EL -msoft-float -mno-abicalls -fno-pic -fno-pie -G0
 FLAGS := $(ARCH) -Os -flto -ffreestanding -fno-builtin -fno-stack-protector -fno-strict-aliasing -ffunction-sections -fdata-sections -Wall -Wextra -Werror -Isrc -I$(SDK_ROOT)/src
 SDK := $(addprefix $(SDK_ROOT)/src/,sio/sio.c sio/transport.c util/time.c util/calibration.c mmce/mmce.c mmce/mmce_fs.c mmce/mcfs.c)

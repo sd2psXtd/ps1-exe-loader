@@ -4,12 +4,15 @@ Standalone, high-memory PS-X EXE loader using only `ps1-mmce`. Includes PS-X
 header/range validation, standalone `BOOT.EXE` boot, chain launch, BIOS kernel
 restoration, dual-entry assembly and the authoritative memory-layout contract.
 
-Requires [ps1-mmce](https://github.com/sd2psXtd/ps1-mmce) as a sibling checkout
-(`../ps1-mmce`, or `SDK_ROOT`).
+Requires [ps1-mmce](https://github.com/sd2psXtd/ps1-mmce) **1.x (1.0.0 or
+newer)** as a sibling checkout (`../ps1-mmce`, or `SDK_ROOT`); CMake and the
+Makefile check the version.
 
 Cross build: `make SDK_ROOT=../ps1-mmce` with the `mipsel-linux-gnu-` toolchain,
 or configure CMake using `cmake/ps1-toolchain.cmake`.
 Host checks: `cmake -S . -B build/host && cmake --build build/host && ctest --test-dir build/host`.
+Docker (as CI does), from the parent directory of both checkouts:
+`docker build -t ps1-exe-loader-builder ps1-exe-loader && docker run --rm -v "$PWD:/work" ps1-exe-loader-builder`.
 
 Applications add this directory with CMake, link `psx_exe`, and call
 `psx_embed_loader(target)` to embed the loader and include the launch API.

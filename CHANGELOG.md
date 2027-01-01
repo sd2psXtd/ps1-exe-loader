@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0 (2027-01-01)
+
+- Started from a boot card, the loader finds the fastest rate that this console and
+  its controllers allow, and goes slower if a read fails. Until now it read
+  `BOOT.EXE` at the standard rate: 404 KB took 24 seconds, now it is four (measured
+  on one PAL console; a bus with more noise gets a slower rate).
+- MMCE FS has no checksum for file data, so every block is read twice and compared.
+  An EXE can carry a checksum of its own in the header (`tools/exe_checksum.py`);
+  then once is enough, and a file that was copied badly gets a message.
+- `psx_exe_load()` has a new argument `check`; NULL is the old behaviour.
+
 ## 1.0.0 (2026-12-10)
 
 First release, built on ps1-mmce 1.0.0.

@@ -3,12 +3,13 @@
 #include <string.h>
 
 #include "psx_exe.h"
+#include "link_speed.h"
 
 static uint8_t image[PSX_EXE_HEADER_SIZE + 8201];
 static uint8_t loaded[8201];
 static uint64_t actual_size;
 static uint32_t position, copied;
-static unsigned reads, closes;
+static unsigned reads, closes, once, twice, wrong_bit;
 static int read_error, close_error, short_read;
 static mcfs_t fs;
 static mcfs_file_t file;
@@ -28,15 +29,16 @@ static void reset(void) {
     for (unsigned i = 0; i < sizeof(loaded); ++i)
         image[PSX_EXE_HEADER_SIZE + i] = (uint8_t)(i * 17);
     actual_size = sizeof(image);
-    position = copied = reads = closes = 0;
+    position = copied = reads = closes = once = twice = wrong_bit = 0;
     read_error = close_error = short_read = 0;
     file.handle = 1;
 }
 
 int mcfs_seek(mcfs_t *context, mcfs_file_t *handle, int64_t offset, unsigned origin) {
-    assert(context == &fs && handle == &file && handle->handle == 1 && offset == 0);
+    assert(context == &fs && handle == &file && handle->handle == 1 && (offset == 0 || offset == PSX_EXE_HEADER_SIZE));
     assert(origin == MCFS_SEEK_END || origin == MCFS_SEEK_SET);
-    position = origin == MCFS_SEEK_END ? (uint32_t)actual_size : 0;
+    position = origin == MCFS_SEEK_END ? (uint32_t)actual_size : (uint32_t)offset;
+    if (offset) copied = 0;   /* from the start again */
     return 0;
 }
 
@@ -70,6 +72,15 @@ static void copy(void *context, uint32_t address, const uint8_t *data, uint32_t 
     assert(copied + size <= sizeof(loaded));
     memcpy(loaded + copied, data, size);
     copied += size;
+}
+
+/* link_speed.c has its own test. */
+int link_speed_read(mcfs_t *context, mcfs_file_t *handle, uint8_t *data, uint8_t *check,
+                    uint32_t length, uint32_t *received) {
+    if (check) ++twice; else ++once;
+    int error = mcfs_read(context, handle, data, length, received);
+    if (wrong_bit && !check) { data[wrong_bit % length] ^= 4; wrong_bit = 0; }
+    return error;
 }
 
 static int validate(void) {
@@ -187,9 +198,16 @@ static void test_io(void) {
     reset();
     assert(psx_exe_read_header(&fs, &file, &exe) == 0);
     assert(position == PSX_EXE_HEADER_SIZE && reads == 1);
-    assert(psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy, loaded) == 0);
+    assert(psx_exe_load(&fs, &file, &exe, buffer, 0, sizeof(buffer), copy, loaded) == 0);
     assert(copied == sizeof(loaded) && closes == 1 && file.handle == 0xff && reads == 4);
     assert(memcmp(loaded, image + PSX_EXE_HEADER_SIZE, sizeof(loaded)) == 0);
+
+    /* With a second buffer every block goes through the checked read. */
+    uint8_t second[sizeof(buffer)];
+    assert(!once && !twice);
+    reset(); assert(psx_exe_read_header(&fs, &file, &exe) == 0);
+    assert(psx_exe_load(&fs, &file, &exe, buffer, second, sizeof(buffer), copy, loaded) == 0);
+    assert(twice == 3 && !once && copied == sizeof(loaded) && closes == 1);
 
     reset(); short_read = 1;
     assert(psx_exe_read_header(&fs, &file, &exe) == PSX_EXE_INVALID);
@@ -201,24 +219,72 @@ static void test_io(void) {
 
     reset(); assert(psx_exe_read_header(&fs, &file, &exe) == 0);
     short_read = 1;
-    assert(psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy, loaded) == PSX_EXE_INVALID);
+    assert(psx_exe_load(&fs, &file, &exe, buffer, 0, sizeof(buffer), copy, loaded) == PSX_EXE_INVALID);
     assert(copied == 0 && closes == 1);
     reset(); assert(psx_exe_read_header(&fs, &file, &exe) == 0);
     read_error = MMCE_FS_TRANSPORT;
-    assert(psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy, loaded) == read_error);
+    assert(psx_exe_load(&fs, &file, &exe, buffer, 0, sizeof(buffer), copy, loaded) == read_error);
     assert(copied == 0 && closes == 1);
     reset(); assert(psx_exe_read_header(&fs, &file, &exe) == 0);
     close_error = MMCE_FS_RESULT_IO_ERROR;
-    assert(psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy, loaded) == close_error);
+    assert(psx_exe_load(&fs, &file, &exe, buffer, 0, sizeof(buffer), copy, loaded) == close_error);
     assert(copied == sizeof(loaded) && closes == 1);
     reset(); assert(psx_exe_read_header(&fs, &file, &exe) == 0);
     close_error = MMCE_FS_TRANSPORT;
-    assert(psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy, loaded) == close_error);
+    assert(psx_exe_load(&fs, &file, &exe, buffer, 0, sizeof(buffer), copy, loaded) == close_error);
     assert(file.handle == 1 && closes == 1);
+}
+
+/* a += word, b += a: what tools/exe_checksum.py writes. */
+static void put_sum(void) {
+    uint32_t a = 0, b = 0, size = sizeof(loaded) - 1;   /* whole words */
+    put32(0x1c, size);
+    for (uint32_t i = 0; i < size; i += 4) {
+        const uint8_t *p = image + PSX_EXE_HEADER_SIZE + i;
+        a += p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+        b += a;
+    }
+    memcpy(image + PSX_EXE_SUM_OFFSET, PSX_EXE_SUM_MAGIC, 8);
+    put32(PSX_EXE_SUM_OFFSET + 8, a);
+    put32(PSX_EXE_SUM_OFFSET + 12, b);
+}
+
+static void test_checksum(void) {
+    uint8_t buffer[4096], second[4096];
+    psx_exe_t exe;
+
+    reset(); assert(psx_exe_read_header(&fs, &file, &exe) == 0 && !exe.summed);
+    /* Right at the first go: read once. */
+    reset(); put_sum();
+    assert(psx_exe_read_header(&fs, &file, &exe) == 0 && exe.summed);
+    assert(psx_exe_load(&fs, &file, &exe, buffer, second, sizeof(buffer), copy, loaded) == 0);
+    assert(once == 3 && !twice && copied == exe.size && closes == 1);
+    assert(!memcmp(loaded, image + PSX_EXE_HEADER_SIZE, exe.size));
+    /* Any wrong bit: all of it again, carefully. */
+    for (unsigned bit = 1; bit < 4096; bit += 5) {
+        reset(); put_sum();
+        assert(psx_exe_read_header(&fs, &file, &exe) == 0);
+        wrong_bit = bit;
+        assert(psx_exe_load(&fs, &file, &exe, buffer, second, sizeof(buffer), copy, loaded) == 0);
+        assert(once == 3 && twice == 3 && copied == exe.size && closes == 1);
+        assert(!memcmp(loaded, image + PSX_EXE_HEADER_SIZE, exe.size));
+    }
+    /* The file itself is wrong. */
+    reset(); put_sum(); image[PSX_EXE_HEADER_SIZE + 5000] ^= 1;
+    assert(psx_exe_read_header(&fs, &file, &exe) == 0);
+    assert(psx_exe_load(&fs, &file, &exe, buffer, second, sizeof(buffer), copy, loaded) == PSX_EXE_DAMAGED);
+    assert(once == 3 && twice == 3 && closes == 1);
+    /* Started by a program that knows the link: as before, but a damaged file is noticed. */
+    reset(); put_sum(); assert(psx_exe_read_header(&fs, &file, &exe) == 0);
+    assert(psx_exe_load(&fs, &file, &exe, buffer, 0, sizeof(buffer), copy, loaded) == 0 && !once && !twice);
+    /* Not whole words: the checksum is not for this file. */
+    reset(); put_sum(); put32(0x1c, sizeof(loaded));
+    assert(psx_exe_read_header(&fs, &file, &exe) == 0 && !exe.summed);
 }
 
 int main(void) {
     test_headers();
+    test_checksum();
     test_io();
     puts("PS-X EXE validation and checked payload/close tests passed");
     return 0;

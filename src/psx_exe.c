@@ -1,4 +1,5 @@
 #include "psx_exe.h"
+#include "link_speed.h"
 
 static uint32_t le32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -63,6 +64,12 @@ int psx_exe_validate(const uint8_t *header, uint64_t file_size, psx_exe_t *exe) 
         (parsed.gp && ((parsed.gp & 3U) || !ram_address(parsed.gp) ||
                        ram_address(parsed.gp) == 0x80200000U)))
         return PSX_EXE_ADDRESS;
+    parsed.summed = !(parsed.size & 3U);
+    for (unsigned i = 0; i < sizeof(PSX_EXE_SUM_MAGIC) - 1U; ++i)
+        if (header[PSX_EXE_SUM_OFFSET + i] != (uint8_t)PSX_EXE_SUM_MAGIC[i])
+            parsed.summed = 0;
+    parsed.sum[0] = le32(header + PSX_EXE_SUM_OFFSET + 8);
+    parsed.sum[1] = le32(header + PSX_EXE_SUM_OFFSET + 12);
     *exe = parsed;
     return 0;
 }
@@ -88,30 +95,52 @@ int psx_exe_read_header(mcfs_t *fs, mcfs_file_t *file, psx_exe_t *exe) {
     return error;
 }
 
-int psx_exe_load(mcfs_t *fs, mcfs_file_t *file, const psx_exe_t *exe,
-                 uint8_t *buffer, uint32_t buffer_size,
-                 psx_exe_copy_t copy, void *context) {
-    uint32_t offset = 0;
-    int error = 0;
-    if (!buffer_size || !copy)
-        error = MMCE_FS_ARGUMENT;
-    while (!error && offset < exe->size) {
+enum read_mode { READ_PLAIN, READ_ONCE, READ_TWICE };
+
+/* The whole payload. PSX_EXE_DAMAGED if it has a checksum that does not match. */
+static int load_payload(mcfs_t *fs, mcfs_file_t *file, const psx_exe_t *exe, enum read_mode mode,
+                        uint8_t *buffer, uint8_t *check, uint32_t buffer_size,
+                        psx_exe_copy_t copy, void *context) {
+    uint32_t a = 0, b = 0;
+
+    for (uint32_t offset = 0; offset < exe->size;) {
         uint32_t chunk = exe->size - offset;
         uint32_t got = 0;
+        int error;
         if (chunk > buffer_size)
             chunk = buffer_size;
-        error = mcfs_read(fs, file, buffer, chunk, &got);
+        error = mode == READ_PLAIN ? mcfs_read(fs, file, buffer, chunk, &got)
+                                   : link_speed_read(fs, file, buffer, mode == READ_TWICE ? check : 0, chunk, &got);
         if (!error && got != chunk)
             error = PSX_EXE_INVALID;
-        if (!error) {
-            copy(context, exe->load + offset, buffer, chunk);
-            offset += chunk;
+        if (error)
+            return error;
+        for (uint32_t i = 0; exe->summed && i < chunk; i += 4U) {
+            a += le32(buffer + i);
+            b += a;
         }
+        copy(context, exe->load + offset, buffer, chunk);
+        offset += chunk;
     }
-    {
-        int close_error = mcfs_close(fs, file);
+    return exe->summed && (a != exe->sum[0] || b != exe->sum[1]) ? PSX_EXE_DAMAGED : 0;
+}
+
+int psx_exe_load(mcfs_t *fs, mcfs_file_t *file, const psx_exe_t *exe,
+                 uint8_t *buffer, uint8_t *check, uint32_t buffer_size,
+                 psx_exe_copy_t copy, void *context) {
+    int error = 0, close_error;
+
+    if (!buffer_size || (buffer_size & 3U) || !copy)
+        error = MMCE_FS_ARGUMENT;
+    if (!error)
+        error = load_payload(fs, file, exe, !check ? READ_PLAIN : exe->summed ? READ_ONCE : READ_TWICE,
+                             buffer, check, buffer_size, copy, context);
+    if (check && error == PSX_EXE_DAMAGED) {
+        /* The link or the file? Reading twice tells. */
+        error = mcfs_seek(fs, file, PSX_EXE_HEADER_SIZE, MCFS_SEEK_SET);
         if (!error)
-            error = close_error;
+            error = load_payload(fs, file, exe, READ_TWICE, buffer, check, buffer_size, copy, context);
     }
-    return error;
+    close_error = mcfs_close(fs, file);
+    return error ? error : close_error;
 }

@@ -21,7 +21,17 @@ before installing the reserved loader and transferring control. Success does
 not return. A failed validation returns its error. The callback is optional.
 The bus must be initialized and exclusively owned by the caller. The loader
 reads at the payload speed of `fs` (`mcfs_set_speed()`), with automatic
-fallback; started without a launcher it uses the standard speed.
+fallback.
+
+Started without a launcher (from a boot card), nobody has measured the link yet, and
+what it can do differs: a wired controller disturbs it more than a wireless receiver.
+So the loader reads the first 4 KiB at the standard rate, tries the faster ones on
+them, and takes the fastest that is right four times (`src/link_speed.h`). MMCE FS
+payloads have no checksum. Therefore every block is read twice; if the two differ or
+one fails, the rate goes down a step and the block is read again, in the end at the
+standard rate. `python3 tools/exe_checksum.py BOOT.EXE` puts a checksum into
+the unused end of the EXE header. The loader then reads the file once, twice only if the
+checksum does not match, and reports a damaged file.
 
 Images start at or above `0x80010000` and below the loader (`0x801f1000`), and may
 end up to `PSX_EXE_HIGH_LIMIT` (`0x801fe000`), as YAREXE builds of Net Yaroze

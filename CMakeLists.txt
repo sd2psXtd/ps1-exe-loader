@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ps1_exe_loader VERSION 1.0.0 LANGUAGES C ASM)
+project(ps1_exe_loader VERSION 1.1.0 LANGUAGES C ASM)
 set(SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../ps1-mmce" CACHE PATH "PS1 MMCE SDK")
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/require-ps1-mmce.cmake")
 require_ps1_mmce("${SDK_ROOT}")
@@ -8,7 +8,7 @@ if(NOT TARGET psx_mmce)
     set(PS1_MMCE_LTO ${CMAKE_CROSSCOMPILING} CACHE BOOL "" FORCE)
     add_subdirectory("${SDK_ROOT}" sdk)
 endif()
-add_library(psx_exe STATIC src/psx_exe.c)
+add_library(psx_exe STATIC src/psx_exe.c src/link_speed.c)
 target_include_directories(psx_exe PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(psx_exe PUBLIC psx_mmce)
 target_compile_options(psx_exe PRIVATE -Wall -Wextra -Werror)
@@ -20,7 +20,7 @@ if(CMAKE_CROSSCOMPILING)
             "${CMAKE_CURRENT_BINARY_DIR}/loader-layout.ld"
         DEPENDS tools/loader_layout.py src/loader_layout.h VERBATIM)
     add_executable(mmce-loader_elf src/loader.c src/loader_start.S src/loader_handoff.S src/loader_tail.S
-        src/loader_bios.c src/loader_bios.S src/psx_exe.c src/platform.c src/gpu.c
+        src/loader_bios.c src/loader_bios.S src/psx_exe.c src/link_speed.c src/platform.c src/gpu.c
         "${CMAKE_CURRENT_BINARY_DIR}/loader-layout.ld")
     set_target_properties(mmce-loader_elf PROPERTIES OUTPUT_NAME mmce-loader SUFFIX .elf)
     target_include_directories(mmce-loader_elf PRIVATE src)
@@ -56,7 +56,7 @@ if(CMAKE_CROSSCOMPILING)
     endfunction()
 else()
     enable_testing()
-    foreach(name psx_exe loader_bios)
+    foreach(name psx_exe link_speed loader_bios)
         add_executable(${name}_test tests/${name}_test.c src/${name}.c)
         target_include_directories(${name}_test PRIVATE src "${SDK_ROOT}/src")
         target_compile_options(${name}_test PRIVATE -Wall -Wextra -Werror -UNDEBUG

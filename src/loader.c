@@ -5,10 +5,13 @@
 #include "mmce/mcfs.h"
 #include "sio/sio.h"
 #include "psx_exe.h"
+#include "link_speed.h"
 #include "loader_bios.h"
 
 /* Minimal standalone loader: place the selected PS-X EXE at SD-root BOOT.EXE. */
+#ifndef LOADER_PATH
 #define LOADER_PATH "BOOT.EXE"
+#endif
 
 typedef struct {
     uint32_t pc, gp, sp;
@@ -16,7 +19,7 @@ typedef struct {
 
 extern void loader_handoff(const loader_handoff_t *handoff);
 
-static uint8_t buffer[4096];
+static uint8_t buffer[4096], check[sizeof(buffer)];
 
 /* Bytes at or above PSX_EXE_RAM_LIMIT (the loader's own memory) are staged
  * in VRAM, 1 KiB per row from x = PSX_EXE_TAIL_VRAM_X, y = 0 (the loader draws
@@ -83,7 +86,7 @@ void loader_main(const psx_loader_request_t *request) {
     status("DETECTING MFS1");
     error = mcfs_init(&fs, sio_bus_default(), slot);
     if (error) fail("MFS1 NOT AVAILABLE");
-    /* The launcher's speed; standalone, or if it is invalid, the standard one. */
+    /* The launcher's speed, or if it is invalid, the standard one. */
     if (request)
         (void)mcfs_set_speed(&fs, request->reload, (sio_block_ack_t)request->read_ack, 1);
     file.handle = 0xff;
@@ -96,8 +99,16 @@ void loader_main(const psx_loader_request_t *request) {
         (void)mcfs_close(&fs, &file);
         fail("INVALID EXECUTABLE - RESET");
     }
+    /* Started from a boot card nobody has measured the link: find its speed here. A
+       program smaller than one block is read at the standard speed. */
+    if (!request && exe.size >= sizeof(buffer)) {
+        status("MEASURING CARD SPEED");
+        error = link_speed_find(&fs, &file, buffer, check, sizeof(buffer));
+        if (error) fail("EXECUTABLE READ FAILED - RESET");
+    }
     status("LOADING EXECUTABLE");
-    error = psx_exe_load(&fs, &file, &exe, buffer, sizeof(buffer), copy_payload, 0);
+    error = psx_exe_load(&fs, &file, &exe, buffer, request ? 0 : check, sizeof(buffer), copy_payload, 0);
+    if (error == PSX_EXE_DAMAGED) fail("DAMAGED FILE - COPY IT AGAIN");
     if (error) fail("EXE READ / CLOSE FAILED - RESET");
     status("RESTORING BIOS KERNEL");
     if (loader_bios_restore()) fail("BIOS RESTORE UNSUPPORTED - RESET");
